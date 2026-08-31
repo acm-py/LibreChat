@@ -1,7 +1,7 @@
 import type { ParentMessage } from './messages';
 import type { TFile } from './types/files';
 import type { TMessage } from './types';
-import { buildTree } from './messages';
+import { buildTree, getMessageIdsToDelete, removeMessageAndDescendants } from './messages';
 
 const msg = (messageId: string, parentMessageId: string, over: Partial<TMessage> = {}): TMessage =>
   ({
@@ -127,6 +127,28 @@ describe('buildTree', () => {
     const children = root.children.map((c) => asParent(c));
     expect(children.map((c) => c.messageId)).toEqual(['a', 'b']);
     expect(children.map((c) => c.siblingIndex)).toEqual([0, 1]);
+  });
+
+  it('removes a message subtree without leaving descendants for buildTree to promote', () => {
+    const messages = [
+      msg('root', '00000000-0000-0000-0000-000000000000'),
+      msg('target', 'root'),
+      msg('child', 'target'),
+      msg('grandchild', 'child'),
+      msg('sibling', 'root'),
+    ];
+
+    expect([...getMessageIdsToDelete(messages, 'target')]).toEqual([
+      'target',
+      'child',
+      'grandchild',
+    ]);
+
+    const remaining = removeMessageAndDescendants(messages, 'target');
+
+    expect(remaining?.map((message) => message.messageId)).toEqual(['root', 'sibling']);
+    expect(buildTree({ messages: remaining ?? null })?.[0].children).toHaveLength(1);
+    expect(buildTree({ messages: remaining ?? null })?.[0].children?.[0].messageId).toBe('sibling');
   });
 
   it('maps files through fileMap and skips undefined entries', () => {

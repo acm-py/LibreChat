@@ -14,6 +14,13 @@ import { hasCopyableText } from '~/hooks/Messages/useCopyToClipboard';
 import HoverButtons from '~/components/Chat/Messages/HoverButtons';
 import store from '~/store';
 
+const mockShowToast = jest.fn();
+
+jest.mock('@librechat/client', () => ({
+  ...jest.requireActual('@librechat/client'),
+  useToastContext: () => ({ showToast: mockShowToast }),
+}));
+
 const conversation = {
   conversationId: 'convo-1',
   endpoint: EModelEndpoint.agents,
@@ -28,16 +35,7 @@ const userMessage = {
   text: 'tell me a long story',
 } as TMessage;
 
-function renderHoverButtons({
-  isSubmitting,
-  message = userMessage,
-  conversation: targetConversation = conversation,
-  isLast = false,
-  latestMessageId = 'assistant-1',
-  getCanCopy = () => hasCopyableText({ text: message.text, content: message.content }),
-  handleFeedback,
-  deleteMessage = jest.fn().mockResolvedValue(undefined),
-}: {
+type HoverButtonsRenderOptions = {
   isSubmitting: boolean;
   message?: TMessage;
   conversation?: TConversation;
@@ -46,45 +44,75 @@ function renderHoverButtons({
   getCanCopy?: () => boolean;
   handleFeedback?: () => void;
   deleteMessage?: () => Promise<void>;
-}) {
+  isDeletingMessage?: boolean;
+};
+
+function HoverButtonsSubject({
+  isSubmitting,
+  message = userMessage,
+  conversation: targetConversation = conversation,
+  isLast = false,
+  latestMessageId = 'assistant-1',
+  getCanCopy,
+  handleFeedback,
+  deleteMessage = jest.fn().mockResolvedValue(undefined),
+  isDeletingMessage = false,
+}: HoverButtonsRenderOptions) {
+  const canCopy =
+    getCanCopy ?? (() => hasCopyableText({ text: message.text, content: message.content }));
+
+  return (
+    <HoverButtons
+      index={0}
+      isLast={isLast}
+      isEditing={false}
+      message={message}
+      conversation={targetConversation}
+      isSubmitting={isSubmitting}
+      enterEdit={jest.fn()}
+      regenerate={jest.fn()}
+      handleContinue={jest.fn()}
+      copyToClipboard={jest.fn()}
+      getCanCopy={canCopy}
+      latestMessageId={latestMessageId}
+      handleFeedback={handleFeedback}
+      deleteMessage={deleteMessage}
+      isDeletingMessage={isDeletingMessage}
+    />
+  );
+}
+
+function renderHoverButtons(options: HoverButtonsRenderOptions) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
   const initializeState = ({ set }: MutableSnapshot) => set(store.textToSpeech, false);
 
-  const { container } = render(
+  let currentOptions = options;
+  const renderSubject = () => (
     <QueryClientProvider client={queryClient}>
       <RecoilRoot initializeState={initializeState}>
         <MemoryRouter>
-          <HoverButtons
-            index={0}
-            isLast={isLast}
-            isEditing={false}
-            message={message}
-            conversation={targetConversation}
-            isSubmitting={isSubmitting}
-            enterEdit={jest.fn()}
-            regenerate={jest.fn()}
-            handleContinue={jest.fn()}
-            copyToClipboard={jest.fn()}
-            getCanCopy={getCanCopy}
-            latestMessageId={latestMessageId}
-            handleFeedback={handleFeedback}
-            deleteMessage={deleteMessage}
-            isDeletingMessage={false}
-          />
+          <HoverButtonsSubject {...currentOptions} />
         </MemoryRouter>
       </RecoilRoot>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = render(renderSubject());
 
-  return container;
+  return {
+    ...result,
+    rerenderOptions: (overrides: Partial<HoverButtonsRenderOptions>) => {
+      currentOptions = { ...currentOptions, ...overrides };
+      result.rerender(renderSubject());
+    },
+  };
 }
 
 describe('HoverButtons edit affordance', () => {
   it('keeps edit available on an earlier message while a generation is in flight', () => {
-    const container = renderHoverButtons({ isSubmitting: true });
+    const { container } = renderHoverButtons({ isSubmitting: true });
     const editButton = container.querySelector<HTMLButtonElement>(`#edit-${userMessage.messageId}`);
 
     expect(editButton).not.toBeNull();
@@ -93,7 +121,7 @@ describe('HoverButtons edit affordance', () => {
   });
 
   it('reveals on row hover once the generation settles', () => {
-    const container = renderHoverButtons({ isSubmitting: false });
+    const { container } = renderHoverButtons({ isSubmitting: false });
     const editButton = container.querySelector<HTMLButtonElement>(`#edit-${userMessage.messageId}`);
 
     expect(editButton).not.toBeNull();
@@ -110,7 +138,7 @@ describe('HoverButtons edit affordance', () => {
       text: 'Partial response',
     } as TMessage;
 
-    const container = renderHoverButtons({
+    const { container } = renderHoverButtons({
       isSubmitting: true,
       message: assistantMessage,
       isLast: true,
@@ -164,6 +192,40 @@ describe('HoverButtons edit affordance', () => {
     await user.click(within(dialog).getByRole('button', { name: 'com_ui_delete' }));
 
     await waitFor(() => expect(deleteMessage).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the confirmation action named while deletion is pending', async () => {
+    const user = userEvent.setup();
+    const view = renderHoverButtons({ isSubmitting: false });
+
+    await user.click(screen.getByRole('button', { name: 'com_ui_delete_message' }));
+    view.rerenderOptions({ isDeletingMessage: true });
+
+    const confirmButton = within(screen.getByRole('dialog')).getByRole('button', {
+      name: 'com_ui_delete',
+    });
+    expect(confirmButton).toHaveAttribute('aria-label', 'com_ui_delete');
+    expect(confirmButton).toHaveAttribute('aria-busy', 'true');
+    expect(confirmButton).toBeDisabled();
+  });
+
+  it('reports a failed deletion without closing the confirmation dialog', async () => {
+    const user = userEvent.setup();
+    const deleteMessage = jest.fn().mockRejectedValue(new Error('delete failed'));
+
+    renderHoverButtons({ isSubmitting: false, deleteMessage });
+
+    await user.click(screen.getByRole('button', { name: 'com_ui_delete_message' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'com_ui_delete' }),
+    );
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'com_ui_delete_message_error' }),
+      ),
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it('disables copy when the response serializes to nothing', () => {
@@ -229,7 +291,7 @@ describe('HoverButtons edit affordance', () => {
       },
     } as TConversation;
 
-    const container = renderHoverButtons({
+    const { container } = renderHoverButtons({
       isSubmitting: false,
       message: assistantMessage,
       conversation: childConversation,

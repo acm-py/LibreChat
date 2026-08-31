@@ -7,6 +7,7 @@ import type {
 import type { MCPReinitializeResponse } from '../types/mcpServers';
 import { MCPServerConnectionStatusResponse } from '../types/queries';
 import { Constants, initialModelsConfig } from '../config';
+import { removeMessageAndDescendants } from '../messages';
 import { defaultOrderQuery } from '../types/assistants';
 import * as permissions from '../accessPermissions';
 import { ResourceType } from '../accessPermissions';
@@ -104,10 +105,16 @@ export const useDeleteMessageMutation = (
   const queryClient = useQueryClient();
   return useMutation((payload: t.TDeleteMessageRequest) => dataService.deleteMessage(payload), {
     onSuccess: (_data, payload) => {
-      queryClient.setQueryData<t.TMessage[]>(
-        [QueryKeys.messages, payload.conversationId || id],
-        (messages) => messages?.filter((message) => message.messageId !== payload.messageId),
-      );
+      const conversationId = payload.conversationId || id;
+      const cacheIds = new Set([conversationId, Constants.NEW_CONVO as string]);
+      for (const cacheId of cacheIds) {
+        if (!cacheId) {
+          continue;
+        }
+        queryClient.setQueryData<t.TMessage[]>([QueryKeys.messages, cacheId], (messages) =>
+          removeMessageAndDescendants(messages, payload.messageId),
+        );
+      }
     },
   });
 };

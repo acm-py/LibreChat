@@ -24,6 +24,55 @@ export function stripReasoningLabelMetadata(part: TMessageContentParts): TMessag
 
 export type ParentMessage = TMessage & { children: TMessage[]; depth: number };
 
+/** Returns the IDs of a message and all descendants in the same flat message list. */
+export function getMessageIdsToDelete(
+  messages: TMessage[] | undefined,
+  messageId: string,
+): Set<string> {
+  const deletedIds = new Set([messageId]);
+  if (!messages) {
+    return deletedIds;
+  }
+
+  const childrenByParent = new Map<string, string[]>();
+  for (const message of messages) {
+    const parentMessageId = message.parentMessageId;
+    if (!parentMessageId) {
+      continue;
+    }
+    const children = childrenByParent.get(parentMessageId);
+    if (children) {
+      children.push(message.messageId);
+    } else {
+      childrenByParent.set(parentMessageId, [message.messageId]);
+    }
+  }
+
+  const pendingIds = [messageId];
+  while (pendingIds.length > 0) {
+    const parentId = pendingIds.pop() as string;
+    for (const childId of childrenByParent.get(parentId) ?? []) {
+      if (!deletedIds.has(childId)) {
+        deletedIds.add(childId);
+        pendingIds.push(childId);
+      }
+    }
+  }
+
+  return deletedIds;
+}
+
+export function removeMessageAndDescendants(
+  messages: TMessage[] | undefined,
+  messageId: string,
+): TMessage[] | undefined {
+  if (!messages) {
+    return messages;
+  }
+  const deletedIds = getMessageIdsToDelete(messages, messageId);
+  return messages.filter((message) => !deletedIds.has(message.messageId));
+}
+
 /**
  * Memoizes built trees per messages-array identity. The same query data feeds
  * several independent `select`s (ChatView plus the branch-tail helpers), which

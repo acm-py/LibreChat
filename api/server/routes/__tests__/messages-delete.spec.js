@@ -175,7 +175,7 @@ describe('deleteMessages – model-level IDOR prevention', () => {
 
 describe('DELETE /:conversationId/:messageId – route handler', () => {
   let app;
-  const { deleteMessages } = require('~/models');
+  const { deleteMessages, getMessages } = require('~/models');
 
   const authenticatedUserId = 'user-owner-123';
 
@@ -193,6 +193,7 @@ describe('DELETE /:conversationId/:messageId – route handler', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    getMessages.mockResolvedValue([]);
   });
 
   it('should pass user and conversationId in the deleteMessages filter', async () => {
@@ -216,6 +217,25 @@ describe('DELETE /:conversationId/:messageId – route handler', () => {
     expect(response.status).toBe(204);
     expect(deleteMessages).toHaveBeenCalledWith({
       messageId: 'msg-owned',
+      conversationId: 'convo-1',
+      user: authenticatedUserId,
+    });
+  });
+
+  it('deletes the selected message and all of its descendants', async () => {
+    getMessages.mockResolvedValue([
+      { messageId: 'msg-1', parentMessageId: 'root' },
+      { messageId: 'child-1', parentMessageId: 'msg-1' },
+      { messageId: 'grandchild-1', parentMessageId: 'child-1' },
+      { messageId: 'sibling-1', parentMessageId: 'root' },
+    ]);
+    deleteMessages.mockResolvedValue({ deletedCount: 3 });
+
+    const response = await request(app).delete('/api/messages/convo-1/msg-1');
+
+    expect(response.status).toBe(204);
+    expect(deleteMessages).toHaveBeenCalledWith({
+      messageId: { $in: ['msg-1', 'child-1', 'grandchild-1'] },
       conversationId: 'convo-1',
       user: authenticatedUserId,
     });

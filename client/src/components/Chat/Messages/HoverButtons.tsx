@@ -297,7 +297,13 @@ const HoverButtons = ({
                 <OGDialogClose asChild>
                   <Button variant="outline">{localize('com_ui_cancel')}</Button>
                 </OGDialogClose>
-                <Button variant="destructive" onClick={confirmDelete} disabled={isDeletingMessage}>
+                <Button
+                  variant="destructive"
+                  onClick={confirmDelete}
+                  disabled={isDeletingMessage}
+                  aria-label={localize('com_ui_delete')}
+                  aria-busy={isDeletingMessage}
+                >
                   {isDeletingMessage ? <Spinner /> : localize('com_ui_delete')}
                 </Button>
               </div>

@@ -4,6 +4,7 @@ const { logger, CLIENT_MESSAGE_SELECT } = require('@librechat/data-schemas');
 const {
   ContentTypes,
   feedbackSchema,
+  getMessageIdsToDelete,
   isAssistantsEndpoint,
   stripReasoningLabelMetadata,
 } = require('librechat-data-provider');
@@ -707,7 +708,21 @@ router.delete('/:conversationId/:messageId', validateMessageReq, async (req, res
     if (await rejectSubagentThreadWrite(req, res, conversationId)) {
       return;
     }
-    await db.deleteMessages({ messageId, conversationId, user: req.user.id });
+
+    const messages =
+      (await db.getMessages({ conversationId, user: req.user.id }, 'messageId parentMessageId')) ??
+      [];
+    const deletedMessageIds = getMessageIdsToDelete(messages, messageId);
+
+    const messageFilter =
+      deletedMessageIds.size === 1
+        ? { messageId, conversationId, user: req.user.id }
+        : {
+            messageId: { $in: [...deletedMessageIds] },
+            conversationId,
+            user: req.user.id,
+          };
+    await db.deleteMessages(messageFilter);
     res.status(204).send();
   } catch (error) {
     logger.error('Error deleting message:', error);
