@@ -8,10 +8,19 @@ import {
   ContinueIcon,
   TooltipAnchor,
   RegenerateIcon,
+  Spinner,
+  TrashIcon,
+  OGDialog,
+  OGDialogClose,
+  OGDialogContent,
+  OGDialogHeader,
+  OGDialogTitle,
+  useToastContext,
 } from '@librechat/client';
 import type { TConversation, TMessage, TFeedback } from 'librechat-data-provider';
 import { useGenerationsByLatest, useLocalize } from '~/hooks';
 import { Fork } from '~/components/Conversations';
+import { NotificationSeverity } from '~/common';
 import { hoverButtonClasses } from './styles';
 import MessageAudio from './MessageAudio';
 import Feedback from './Feedback';
@@ -32,6 +41,8 @@ type THoverButtons = {
   isLast: boolean;
   index: number;
   handleFeedback?: ({ feedback }: { feedback: TFeedback | undefined }) => void;
+  deleteMessage: () => Promise<void>;
+  isDeletingMessage: boolean;
 };
 
 type HoverButtonProps = {
@@ -131,9 +142,13 @@ const HoverButtons = ({
   latestMessageId,
   isLast,
   handleFeedback,
+  deleteMessage,
+  isDeletingMessage,
 }: THoverButtons) => {
   const localize = useLocalize();
+  const { showToast } = useToastContext();
   const [isCopied, setIsCopied] = useState(false);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [TextToSpeech] = useRecoilState<boolean>(store.textToSpeech);
 
   const endpoint = useMemo(() => {
@@ -184,6 +199,24 @@ const HoverButtons = ({
   };
 
   const handleCopy = () => copyToClipboard(setIsCopied);
+
+  const confirmDelete = async () => {
+    try {
+      await deleteMessage();
+      setShowDeleteDialog(false);
+      showToast({
+        message: localize('com_ui_delete_message_success'),
+        severity: NotificationSeverity.SUCCESS,
+        showIcon: true,
+      });
+    } catch {
+      showToast({
+        message: localize('com_ui_delete_message_error'),
+        severity: NotificationSeverity.ERROR,
+        showIcon: true,
+      });
+    }
+  };
 
   return (
     <div className="group visible flex justify-center gap-0.5 self-end focus-within:outline-none lg:justify-start">
@@ -238,6 +271,39 @@ const HoverButtons = ({
           isLast={isLast}
           className={isCreatedByUser ? '' : 'active'}
         />
+      )}
+
+      {!isSubagentThreadReadOnly && !isEditing && !isActiveStreamingMessage && (
+        <>
+          <HoverButton
+            onClick={() => setShowDeleteDialog(true)}
+            title={localize('com_ui_delete_message')}
+            icon={<TrashIcon />}
+            isLast={isLast}
+            disabled={isDeletingMessage}
+            dataTestId="delete-message-button"
+          />
+          <OGDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+            <OGDialogContent
+              className="w-11/12 max-w-md"
+              showCloseButton={false}
+              aria-describedby="delete-message-description"
+            >
+              <OGDialogHeader>
+                <OGDialogTitle>{localize('com_ui_delete_message')}</OGDialogTitle>
+              </OGDialogHeader>
+              <p id="delete-message-description">{localize('com_ui_delete_message_confirm')}</p>
+              <div className="flex justify-end gap-4 pt-4">
+                <OGDialogClose asChild>
+                  <Button variant="outline">{localize('com_ui_cancel')}</Button>
+                </OGDialogClose>
+                <Button variant="destructive" onClick={confirmDelete} disabled={isDeletingMessage}>
+                  {isDeletingMessage ? <Spinner /> : localize('com_ui_delete')}
+                </Button>
+              </div>
+            </OGDialogContent>
+          </OGDialog>
+        </>
       )}
 
       {/* Fork Button */}

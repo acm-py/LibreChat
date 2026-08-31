@@ -1,6 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useRecoilValue } from 'recoil';
-import { useUpdateFeedbackMutation } from 'librechat-data-provider/react-query';
+import {
+  useDeleteMessageMutation,
+  useUpdateFeedbackMutation,
+} from 'librechat-data-provider/react-query';
 import {
   TFeedback,
   getTagByKey,
@@ -145,6 +148,18 @@ export default function useMessageActions(props: TMessageActions) {
     conversation?.conversationId || '',
     message?.messageId || '',
   );
+  const deleteMessageMutation = useDeleteMessageMutation(conversation?.conversationId || '');
+
+  const deleteMessage = useCallback(async () => {
+    if (!messageId || !conversation?.conversationId) {
+      return;
+    }
+
+    await deleteMessageMutation.mutateAsync({
+      conversationId: conversation.conversationId,
+      messageId,
+    });
+  }, [conversation?.conversationId, deleteMessageMutation, messageId]);
 
   const handleFeedback = useCallback(
     ({ feedback: newFeedback }: { feedback: TFeedback | undefined }) => {
@@ -187,6 +202,8 @@ export default function useMessageActions(props: TMessageActions) {
     /** Withholding the handler removes the controls: `HoverButtons` renders feedback
      *  only when it has somewhere to send it. */
     handleFeedback: feedbackEnabled ? handleFeedback : undefined,
+    deleteMessage,
+    isDeletingMessage: deleteMessageMutation.isLoading,
     handleContinue,
     copyToClipboard,
     latestMessageId,

@@ -96,6 +96,8 @@ const MessageRender = memo(function MessageRender({
     getCanCopy,
     regenerateMessage,
     latestMessageDepth,
+    deleteMessage,
+    isDeletingMessage,
   } = useMessageActions({
     message: msg,
     currentEditId,
@@ -208,6 +210,8 @@ const MessageRender = memo(function MessageRender({
             handleContinue={handleContinue}
             latestMessageId={latestMessageId}
             handleFeedback={handleFeedback}
+            deleteMessage={deleteMessage}
+            isDeletingMessage={isDeletingMessage}
             isLast={isLast}
           />
         </SubRow>

@@ -43,6 +43,8 @@ function MessageParts(props: TMessageProps) {
     copyToClipboard,
     getCanCopy,
     regenerateMessage,
+    deleteMessage,
+    isDeletingMessage,
   } = useMessageHelpers(props);
 
   const maximizeChatSpace = useRecoilValue(store.maximizeChatSpace);
@@ -154,6 +156,8 @@ function MessageParts(props: TMessageProps) {
                 getCanCopy={getCanCopy}
                 handleContinue={handleContinue}
                 latestMessageId={latestMessageId}
+                deleteMessage={deleteMessage}
+                isDeletingMessage={isDeletingMessage}
                 isLast={isLast}
               />
             </SubRow>

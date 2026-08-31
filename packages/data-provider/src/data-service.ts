@@ -982,6 +982,15 @@ export function updateMessage(payload: t.TUpdateMessageRequest): Promise<unknown
   });
 }
 
+export function deleteMessage(payload: t.TDeleteMessageRequest): Promise<unknown> {
+  const { conversationId, messageId } = payload;
+  if (!conversationId) {
+    throw new Error('conversationId is required');
+  }
+
+  return request.delete(endpoints.messages({ conversationId, messageId }));
+}
+
 export function updateMessageContent(payload: t.TUpdateMessageContent): Promise<unknown> {
   const { conversationId, messageId, index, text } = payload;
   if (!conversationId) {

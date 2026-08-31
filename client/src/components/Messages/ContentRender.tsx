@@ -96,6 +96,8 @@ const ContentRender = memo(function ContentRender({
     getCanCopy,
     regenerateMessage,
     latestMessageDepth,
+    deleteMessage,
+    isDeletingMessage,
   } = useMessageActions({
     message: msg,
     searchResults,
@@ -197,6 +199,8 @@ const ContentRender = memo(function ContentRender({
             handleContinue={handleContinue}
             latestMessageId={latestMessageId}
             handleFeedback={handleFeedback}
+            deleteMessage={deleteMessage}
+            isDeletingMessage={isDeletingMessage}
             isLast={isLast}
           />
         </SubRow>

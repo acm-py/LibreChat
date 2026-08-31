@@ -1,7 +1,8 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RecoilRoot, type MutableSnapshot } from 'recoil';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   ContentTypes,
@@ -35,6 +36,7 @@ function renderHoverButtons({
   latestMessageId = 'assistant-1',
   getCanCopy = () => hasCopyableText({ text: message.text, content: message.content }),
   handleFeedback,
+  deleteMessage = jest.fn().mockResolvedValue(undefined),
 }: {
   isSubmitting: boolean;
   message?: TMessage;
@@ -43,6 +45,7 @@ function renderHoverButtons({
   latestMessageId?: string;
   getCanCopy?: () => boolean;
   handleFeedback?: () => void;
+  deleteMessage?: () => Promise<void>;
 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -68,6 +71,8 @@ function renderHoverButtons({
             getCanCopy={getCanCopy}
             latestMessageId={latestMessageId}
             handleFeedback={handleFeedback}
+            deleteMessage={deleteMessage}
+            isDeletingMessage={false}
           />
         </MemoryRouter>
       </RecoilRoot>
@@ -136,6 +141,29 @@ describe('HoverButtons edit affordance', () => {
     });
 
     expect(screen.getByTestId('copy-response-button')).toBeEnabled();
+  });
+
+  it('offers deletion for a settled message', () => {
+    renderHoverButtons({ isSubmitting: false });
+
+    expect(screen.getByRole('button', { name: 'com_ui_delete_message' })).toBeInTheDocument();
+  });
+
+  it('requires confirmation before deleting a message', async () => {
+    const user = userEvent.setup();
+    const deleteMessage = jest.fn().mockResolvedValue(undefined);
+
+    renderHoverButtons({ isSubmitting: false, deleteMessage });
+
+    await user.click(screen.getByRole('button', { name: 'com_ui_delete_message' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('com_ui_delete_message_confirm')).toBeInTheDocument();
+    expect(deleteMessage).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'com_ui_delete' }));
+
+    await waitFor(() => expect(deleteMessage).toHaveBeenCalledTimes(1));
   });
 
   it('disables copy when the response serializes to nothing', () => {
@@ -211,6 +239,7 @@ describe('HoverButtons edit affordance', () => {
 
     expect(screen.getByTestId('copy-response-button')).toBeEnabled();
     expect(container.querySelector(`#edit-${assistantMessage.messageId}`)).toBeNull();
+    expect(screen.queryByTestId('delete-message-button')).toBeNull();
     expect(screen.queryByTestId('regenerate-generation-button')).toBeNull();
     expect(screen.queryByTestId('continue-generation-button')).toBeNull();
   });

@@ -98,6 +98,20 @@ export const useUpdateMessageMutation = (
   });
 };
 
+export const useDeleteMessageMutation = (
+  id: string,
+): UseMutationResult<unknown, unknown, t.TDeleteMessageRequest, unknown> => {
+  const queryClient = useQueryClient();
+  return useMutation((payload: t.TDeleteMessageRequest) => dataService.deleteMessage(payload), {
+    onSuccess: (_data, payload) => {
+      queryClient.setQueryData<t.TMessage[]>(
+        [QueryKeys.messages, payload.conversationId || id],
+        (messages) => messages?.filter((message) => message.messageId !== payload.messageId),
+      );
+    },
+  });
+};
+
 export const useUpdateMessageContentMutation = (
   conversationId: string,
 ): UseMutationResult<unknown, unknown, t.TUpdateMessageContent, unknown> => {

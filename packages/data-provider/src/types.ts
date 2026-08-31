@@ -324,6 +324,11 @@ export type TUpdateMessageRequest = {
   text: string;
 };
 
+export type TDeleteMessageRequest = {
+  conversationId: string;
+  messageId: string;
+};
+
 export type TUpdateMessageContent = {
   conversationId: string;
   messageId: string;

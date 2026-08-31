@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import throttle from 'lodash/throttle';
+import { useDeleteMessageMutation } from 'librechat-data-provider/react-query';
 import { isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
 import type { TMessageProps } from '~/common';
 import { useMessagesViewContext, useAssistantsMapContext, useAgentsMapContext } from '~/Providers';
@@ -85,6 +86,18 @@ export default function useMessageHelpers(props: TMessageProps) {
 
   const getCanCopy = useCallback(() => hasCopyableText({ text, content }), [text, content]);
 
+  const deleteMessageMutation = useDeleteMessageMutation(conversation?.conversationId || '');
+  const deleteMessage = useCallback(async () => {
+    if (!messageId || !conversation?.conversationId) {
+      return;
+    }
+
+    await deleteMessageMutation.mutateAsync({
+      conversationId: conversation.conversationId,
+      messageId,
+    });
+  }, [conversation?.conversationId, deleteMessageMutation, messageId]);
+
   return {
     ask,
     edit,
@@ -101,5 +114,7 @@ export default function useMessageHelpers(props: TMessageProps) {
     latestMessageId,
     copyToClipboard,
     regenerateMessage,
+    deleteMessage,
+    isDeletingMessage: deleteMessageMutation.isLoading,
   };
 }
