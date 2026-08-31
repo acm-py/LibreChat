@@ -9,6 +9,14 @@ jest.mock('@librechat/agents', () => ({
 }));
 
 jest.mock('@librechat/api', () => ({
+  GenerationJobManager: {
+    getCleanupBlockingJobIdsForConversations: jest.fn().mockResolvedValue([]),
+    getJob: jest.fn(),
+    abortJob: jest.fn(),
+  },
+  isStopConfirmed: jest.fn(
+    (result) => result?.success === true || result?.failureReason === 'already_settled',
+  ),
   createContentFilter: jest.fn(() => (req, res, next) => next()),
   inspectContent: jest.fn(() => null),
   extractFeedbackContent: jest.fn(() => []),
@@ -176,6 +184,7 @@ describe('deleteMessages – model-level IDOR prevention', () => {
 describe('DELETE /:conversationId/:messageId – route handler', () => {
   let app;
   const { deleteMessages, getMessages } = require('~/models');
+  const { GenerationJobManager } = require('@librechat/api');
 
   const authenticatedUserId = 'user-owner-123';
 
@@ -193,6 +202,9 @@ describe('DELETE /:conversationId/:messageId – route handler', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    GenerationJobManager.getCleanupBlockingJobIdsForConversations.mockResolvedValue([]);
+    GenerationJobManager.getJob.mockReset();
+    GenerationJobManager.abortJob.mockReset();
     getMessages.mockResolvedValue([]);
   });
 
@@ -239,6 +251,79 @@ describe('DELETE /:conversationId/:messageId – route handler', () => {
       conversationId: 'convo-1',
       user: authenticatedUserId,
     });
+  });
+
+  it('drains an active generation before reading and deleting the message tree', async () => {
+    const activeJob = {
+      createdAt: 42,
+      status: 'running',
+      metadata: { userId: authenticatedUserId },
+    };
+    let active = true;
+    const order = [];
+
+    GenerationJobManager.getCleanupBlockingJobIdsForConversations.mockResolvedValue(['stream-1']);
+    GenerationJobManager.getJob.mockImplementation(async (streamId) =>
+      active && streamId === 'stream-1' ? activeJob : null,
+    );
+    GenerationJobManager.abortJob.mockImplementation(async () => {
+      order.push('abort');
+      active = false;
+      return { success: true };
+    });
+    getMessages.mockImplementation(async () => {
+      order.push('messages');
+      return [];
+    });
+    deleteMessages.mockResolvedValue({ deletedCount: 1 });
+
+    const response = await request(app).delete('/api/messages/convo-1/msg-1');
+
+    expect(response.status).toBe(204);
+    expect(GenerationJobManager.abortJob).toHaveBeenCalledWith('stream-1', {
+      expectedCreatedAt: 42,
+      awaitProviderDrain: true,
+    });
+    expect(order).toEqual(['abort', 'messages']);
+  });
+
+  it('runs a second subtree cleanup when a generation appears during deletion', async () => {
+    const activeJob = {
+      createdAt: 43,
+      status: 'running',
+      metadata: { userId: authenticatedUserId },
+    };
+    let active = false;
+    let deleteCount = 0;
+
+    GenerationJobManager.getCleanupBlockingJobIdsForConversations.mockResolvedValue(['stream-2']);
+    GenerationJobManager.getJob.mockImplementation(async (streamId) =>
+      active && streamId === 'stream-2' ? activeJob : null,
+    );
+    GenerationJobManager.abortJob.mockImplementation(async () => {
+      active = false;
+      return { success: true };
+    });
+    getMessages.mockResolvedValue([
+      { messageId: 'msg-1', parentMessageId: 'root' },
+      { messageId: 'late-child', parentMessageId: 'msg-1' },
+    ]);
+    deleteMessages.mockImplementation(async () => {
+      deleteCount += 1;
+      if (deleteCount === 1) {
+        active = true;
+      }
+      return { deletedCount: 1 };
+    });
+
+    const response = await request(app).delete('/api/messages/convo-1/msg-1');
+
+    expect(response.status).toBe(204);
+    expect(GenerationJobManager.abortJob).toHaveBeenCalledWith('stream-2', {
+      expectedCreatedAt: 43,
+      awaitProviderDrain: true,
+    });
+    expect(deleteMessages).toHaveBeenCalledTimes(2);
   });
 
   it('should return 500 when deleteMessages throws', async () => {

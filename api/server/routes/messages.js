@@ -26,6 +26,8 @@ const {
   mergeUserSubmittedPaths,
   mergeUserSubmittedMessageFieldPaths,
   isContentFilterError,
+  GenerationJobManager,
+  isStopConfirmed,
 } = require('@librechat/api');
 const subagentThreadTaskStore = require('~/server/services/Endpoints/agents/subagentThreadStore');
 const { findAllArtifacts, replaceArtifactContent } = require('~/server/services/Artifacts/update');
@@ -57,6 +59,8 @@ const storedMessageMutationMiddleware = [
   configMiddleware,
   filterStoredMessageContent,
 ];
+const MESSAGE_DELETE_GENERATION_DRAIN_TIMEOUT_MS = 45_000;
+const MESSAGE_DELETE_GENERATION_DRAIN_POLL_MS = 100;
 
 router.use(requireJwtAuth);
 
@@ -76,6 +80,92 @@ async function rejectSubagentThreadWrite(req, res, conversationId) {
   }
   res.status(409).json({ error: CHILD_THREAD_READ_ONLY_ERROR });
   return true;
+}
+
+async function drainGenerationsForMessageDeletion(req, conversationId) {
+  const tenantId =
+    typeof req.user.tenantId === 'string' && req.user.tenantId !== ''
+      ? req.user.tenantId
+      : undefined;
+  const generationIds = [
+    conversationId,
+    ...(await GenerationJobManager.getCleanupBlockingJobIdsForConversations(
+      req.user.id,
+      [conversationId],
+      tenantId,
+    )),
+  ];
+  let foundActiveGeneration = false;
+
+  await Promise.all(
+    [...new Set(generationIds)].map(async (streamId) => {
+      const job = await GenerationJobManager.getJob(streamId);
+      if (
+        job == null ||
+        job.metadata?.userId !== req.user.id ||
+        (job.metadata?.tenantId != null && job.metadata.tenantId !== tenantId)
+      ) {
+        return;
+      }
+
+      const needsDrain =
+        job.status === 'running' ||
+        job.status === 'requires_action' ||
+        job.metadata?.providerDrained === false ||
+        job.metadata?.terminalPersistencePending === true;
+      if (!needsDrain) {
+        return;
+      }
+
+      foundActiveGeneration = true;
+      const abortResult = await GenerationJobManager.abortJob(streamId, {
+        expectedCreatedAt: job.createdAt,
+        awaitProviderDrain: true,
+      });
+      if (!isStopConfirmed(abortResult)) {
+        throw new Error(
+          `Could not confirm generation stop for ${streamId}: ${
+            abortResult?.failureReason ?? 'unknown'
+          }`,
+        );
+      }
+
+      const deadline = Date.now() + MESSAGE_DELETE_GENERATION_DRAIN_TIMEOUT_MS;
+      while (true) {
+        const current = await GenerationJobManager.getJob(streamId);
+        if (
+          current == null ||
+          current.createdAt !== job.createdAt ||
+          current.metadata?.terminalPersistencePending !== true
+        ) {
+          return;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out waiting for generation persistence: ${streamId}`);
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, MESSAGE_DELETE_GENERATION_DRAIN_POLL_MS),
+        );
+      }
+    }),
+  );
+
+  return foundActiveGeneration;
+}
+
+async function deleteMessageSubtree(userId, conversationId, messageId) {
+  const messages =
+    (await db.getMessages({ conversationId, user: userId }, 'messageId parentMessageId')) ?? [];
+  const deletedMessageIds = getMessageIdsToDelete(messages, messageId);
+  const messageFilter =
+    deletedMessageIds.size === 1
+      ? { messageId, conversationId, user: userId }
+      : {
+          messageId: { $in: [...deletedMessageIds] },
+          conversationId,
+          user: userId,
+        };
+  await db.deleteMessages(messageFilter);
 }
 
 router.get('/', async (req, res) => {
@@ -709,20 +799,13 @@ router.delete('/:conversationId/:messageId', validateMessageReq, async (req, res
       return;
     }
 
-    const messages =
-      (await db.getMessages({ conversationId, user: req.user.id }, 'messageId parentMessageId')) ??
-      [];
-    const deletedMessageIds = getMessageIdsToDelete(messages, messageId);
-
-    const messageFilter =
-      deletedMessageIds.size === 1
-        ? { messageId, conversationId, user: req.user.id }
-        : {
-            messageId: { $in: [...deletedMessageIds] },
-            conversationId,
-            user: req.user.id,
-          };
-    await db.deleteMessages(messageFilter);
+    await drainGenerationsForMessageDeletion(req, conversationId);
+    await deleteMessageSubtree(req.user.id, conversationId, messageId);
+    // ponytail: two passes close the observed-generation write window; add a conversation
+    // admission fence if deletion must also exclude generations admitted after this pass.
+    if (await drainGenerationsForMessageDeletion(req, conversationId)) {
+      await deleteMessageSubtree(req.user.id, conversationId, messageId);
+    }
     res.status(204).send();
   } catch (error) {
     logger.error('Error deleting message:', error);
