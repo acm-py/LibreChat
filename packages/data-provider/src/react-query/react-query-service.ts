@@ -106,7 +106,7 @@ export const useDeleteMessageMutation = (
   return useMutation((payload: t.TDeleteMessageRequest) => dataService.deleteMessage(payload), {
     onSuccess: (_data, payload) => {
       const conversationId = payload.conversationId || id;
-      const cacheIds = new Set([conversationId, Constants.NEW_CONVO as string]);
+      const cacheIds = [conversationId, Constants.NEW_CONVO as string];
       for (const cacheId of cacheIds) {
         if (!cacheId) {
           continue;
